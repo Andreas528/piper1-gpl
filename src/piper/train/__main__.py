@@ -1,13 +1,30 @@
 import logging
-
+import pathlib
 import torch
+
+if hasattr(torch.serialization, 'add_safe_globals'):
+    torch.serialization.add_safe_globals([pathlib.PosixPath])
+
+from lightning.pytorch.cli import LightningCLI
+from .vits.dataset import VitsDataModule
+from .vits.lightning import VitsModel
+
 from lightning.pytorch.cli import LightningCLI
 
 from .vits.dataset import VitsDataModule
 from .vits.lightning import VitsModel
 
+from lightning.pytorch.loggers import MLFlowLogger, TensorBoardLogger
+
+
+
 _LOGGER = logging.getLogger(__package__)
 
+_original_load = torch.load
+def _patched_load(*args, **kwargs):
+    kwargs['weights_only'] = False
+    return _original_load(*args, **kwargs)
+torch.load = _patched_load
 
 class VitsLightningCLI(LightningCLI):
     def add_arguments_to_parser(self, parser):
@@ -26,10 +43,21 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     torch.backends.cudnn.deterministic = False
-    _cli = VitsLightningCLI(  # noqa: ignore=F841
-        VitsModel, VitsDataModule, trainer_defaults={"max_epochs": -1}
-    )
+    tb_logger = TensorBoardLogger("tb_logs")
 
+    mlflow_logger = MLFlowLogger(
+        experiment_name="piper-training", 
+        tracking_uri="file:./mlruns", 
+        run_name="test_run")
+
+    _cli = VitsLightningCLI(
+        VitsModel,
+        VitsDataModule,
+        trainer_defaults={
+            "logger": [mlflow_logger, tb_logger],
+            "max_epochs": -1},
+            save_config_kwargs={"overwrite": True},
+    )
 
 # -----------------------------------------------------------------------------
 
